@@ -5,6 +5,7 @@ import {
   completeSessionController,
   createSessionController,
   getSessionController,
+  listAvailableDoctorsController,
   listSessionsController,
   rejectSessionController,
   updateSessionController,
@@ -57,6 +58,11 @@ const validateSessionQuery = (request, response, next) => {
 router.use(authenticate, authorize(...EMPLOYEE_ROLES), requireFeature("sessionManagement"));
 router.post("/", validateBody(createSessionSchema), createSessionController);
 router.get("/", validateSessionQuery, listSessionsController);
+router.get(
+  "/doctors",
+  authorize("admin", "supervisor", "receptionist"),
+  listAvailableDoctorsController
+);
 router.get("/:id", validateSessionId, getSessionController);
 router.patch(
   "/:id/approve",

@@ -134,6 +134,16 @@ const paths = {
       successData: { account: { _id: "507f1f77bcf86cd799439011", username: "Platform user", email: "user@example.org", role: "platformAdmin", isVerified: true, isActive: true }, hospital: null },
     }),
   },
+  "/auth/platform/logout": {
+    post: operation({
+      tag: "Authentication",
+      summary: "Log out platform account",
+      description: "Requires a platform Bearer JWT and revokes only the presented token.",
+      security: true,
+      successData: { loggedOut: true },
+      errors: [401, 403, 500],
+    }),
+  },
   "/auth/employee/login": {
     post: operation({
       tag: "Authentication",
@@ -156,6 +166,16 @@ const paths = {
       description: "Bearer JWT for an active employee at an approved hospital.",
       security: true,
       successData: { employee: { _id: "507f1f77bcf86cd799439011", name: "Example employee", email: "employee@example.org", phone: "555-0100", role: "doctor", hospitalId: "507f1f77bcf86cd799439012", isActive: true }, hospital: { _id: "507f1f77bcf86cd799439012", name: "Example Hospital", hospitalCode: "HSP-A7F29C81D4B6", status: "approved", country: "Example", city: "Example City" } },
+      errors: [401, 403, 500],
+    }),
+  },
+  "/auth/employee/logout": {
+    post: operation({
+      tag: "Authentication",
+      summary: "Log out employee",
+      description: "Requires an employee Bearer JWT and revokes only the presented token.",
+      security: true,
+      successData: { loggedOut: true },
       errors: [401, 403, 500],
     }),
   },
@@ -584,11 +604,17 @@ const paths = {
     post: operation({
       tag: "Documents",
       summary: "Upload applicant ownership documents",
-      description: "Bearer documentUploadToken from hospital signup; pending application only. Repeat multipart field `files`, up to five files per request and ten total.",
+      description: "Bearer documentUploadToken from hospital signup; pending application only. Repeat multipart field `files`, up to five files per request and ten total. Optional UUID Idempotency-Key makes same-payload retries safe; using the key with a different payload returns 409.",
       security: true,
       successData: { documentUploaded: true },
       body: multipartFile("files", true),
-      errors: [400, 401, 403, 413, 500, 502, 503],
+      parameters: [{
+        name: "Idempotency-Key",
+        in: "header",
+        required: false,
+        schema: { type: "string", format: "uuid" },
+      }],
+      errors: [400, 401, 403, 409, 413, 500, 502, 503],
     }),
   },
   "/documents/applications/me/ownership/{index}": {
@@ -625,11 +651,17 @@ const paths = {
     post: operation({
       tag: "Documents",
       summary: "Append hospital ownership documents",
-      description: "Bearer JWT; owning approved hospitalAccount. Repeat multipart field `files`; max five per request and ten total.",
+      description: "Bearer JWT; owning approved hospitalAccount. Repeat multipart field `files`; max five per request and ten total. Optional UUID Idempotency-Key makes same-payload retries safe; using the key with a different payload returns 409.",
       security: true,
       successData: { documentReferences: ["cld:v1:raw:pdf:..."] },
       body: multipartFile("files", true),
-      errors: [400, 401, 403, 413, 500, 502, 503],
+      parameters: [{
+        name: "Idempotency-Key",
+        in: "header",
+        required: false,
+        schema: { type: "string", format: "uuid" },
+      }],
+      errors: [400, 401, 403, 409, 413, 500, 502, 503],
     }),
   },
   "/documents/hospitals/me/ownership/{index}": {

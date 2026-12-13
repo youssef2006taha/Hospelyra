@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 
 export const signToken = (payload, expiresIn = process.env.TOKEN_EXPIRED || "7d") => jwt.sign(
@@ -6,6 +7,7 @@ export const signToken = (payload, expiresIn = process.env.TOKEN_EXPIRED || "7d"
   {
     expiresIn,
     algorithm: "HS256",
+    jwtid: crypto.randomUUID(),
   }
 );
 

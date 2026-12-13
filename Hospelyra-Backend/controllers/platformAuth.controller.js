@@ -1,4 +1,5 @@
 import { loginPlatform } from "../services/platformAuth.service.js";
+import { revokeToken } from "../services/tokenRevocation.service.js";
 
 const safeAccount = (user) => ({
   _id: user._id,
@@ -44,4 +45,19 @@ export const currentAccount = (request, response) => {
       hospital: hospitalSummary(request.authenticatedHospital),
     },
   });
+};
+
+export const logout = async (request, response, next) => {
+  try {
+    await revokeToken(
+      request.authenticatedToken,
+      request.authenticatedTokenExpiresAt
+    );
+    return response.status(200).json({
+      success: true,
+      data: { loggedOut: true },
+    });
+  } catch (error) {
+    return next(error);
+  }
 };

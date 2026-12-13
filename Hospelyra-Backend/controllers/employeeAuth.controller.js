@@ -1,4 +1,5 @@
 import { loginEmployee } from "../services/employeeAuth.service.js";
+import { revokeToken } from "../services/tokenRevocation.service.js";
 
 const safeEmployee = (employee) => ({
   _id: employee._id,
@@ -43,4 +44,19 @@ export const currentEmployee = (request, response) => {
       hospital: hospitalSummary(request.authenticatedHospital),
     },
   });
+};
+
+export const logout = async (request, response, next) => {
+  try {
+    await revokeToken(
+      request.authenticatedToken,
+      request.authenticatedTokenExpiresAt
+    );
+    return response.status(200).json({
+      success: true,
+      data: { loggedOut: true },
+    });
+  } catch (error) {
+    return next(error);
+  }
 };

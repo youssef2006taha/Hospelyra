@@ -2,6 +2,30 @@ import mongoose from "mongoose";
 
 const emailPattern = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/;
 
+const ownershipUploadReceiptSchema = new mongoose.Schema(
+  {
+    requestId: {
+      type: String,
+      required: true,
+      match: /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i,
+    },
+    payloadDigest: {
+      type: String,
+      required: true,
+      match: /^[a-f\d]{64}$/i,
+    },
+    documentReferences: [{
+      type: String,
+      required: true,
+      validate: {
+        validator: (value) => /^cld:v1:(image:(jpg|png|webp)|raw:pdf):.+$/.test(value),
+        message: "Ownership document must be a private document reference",
+      },
+    }],
+  },
+  { _id: false }
+);
+
 const managerSchema = new mongoose.Schema(
   {
     name: {
@@ -55,6 +79,12 @@ const managerSchema = new mongoose.Schema(
         message: "Ownership document must be a private document reference",
       },
     }],
+    ownershipVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    ownershipUploadReceipts: [ownershipUploadReceiptSchema],
   },
   { _id: false }
 );

@@ -6,7 +6,7 @@ import {
   updatePatientController,
 } from "../controllers/patient.controller.js";
 import { authenticate } from "../middleware/authenticate.js";
-import { authorize, EMPLOYEE_ROLES } from "../middleware/authorization.js";
+import { authorize } from "../middleware/authorization.js";
 import { validateBody } from "../middleware/validateBody.js";
 import {
   createPatientSchema,
@@ -49,7 +49,11 @@ const validatePatientQuery = (request, response, next) => {
   return next();
 };
 
-router.use(authenticate, authorize(...EMPLOYEE_ROLES), requireFeature("patientManagement"));
+router.use(
+  authenticate,
+  authorize("admin", "supervisor", "receptionist"),
+  requireFeature("patientManagement")
+);
 
 router.post("/", validateBody(createPatientSchema), createPatientController);
 router.get("/", validatePatientQuery, listPatientsController);

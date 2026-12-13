@@ -15,6 +15,7 @@ const editableSessionFields = new Set([
   "notes", "medicalNotes",
 ]);
 const supervisoryRoles = new Set(["admin", "supervisor"]);
+const doctorAssignmentRoles = new Set(["admin", "supervisor", "receptionist"]);
 const medicalNotesRoles = new Set(["admin", "supervisor", "doctor"]);
 const sessionStatuses = new Set(["requested", "approved", "rejected", "completed", "cancelled"]);
 const sessionTypes = new Set(["online", "offline"]);
@@ -120,6 +121,31 @@ const validateDoctorReference = async (doctorId, hospitalId) => {
   }
 };
 
+export const listAvailableDoctors = async (employee) => {
+  const context = requireEmployee(employee);
+  if (!doctorAssignmentRoles.has(context.role)) {
+    throw new AppError(403, "Only hospital administrators, supervisors, or receptionists may list doctors");
+  }
+  return Employee.find({
+    hospitalId: context.hospitalId,
+    role: "doctor",
+    isActive: true,
+  })
+    .select("_id name")
+    .sort({ name: 1 });
+};
+
+const assertDoctorPatientAssignment = async (employeeId, hospitalId, patientId) => {
+  const assignment = await Session.exists({
+    hospitalId,
+    doctorId: employeeId,
+    patientId,
+  });
+  if (!assignment) {
+    throw new AppError(403, "Doctors may only access patients assigned to them");
+  }
+};
+
 const sessionProjection = (includeMedicalNotes) => (
   sessionFields.split(" ").filter((field) => (
     includeMedicalNotes || field !== "medicalNotes"
@@ -189,16 +215,21 @@ const requireRequestedSession = async (sessionId, hospitalId) => {
 
 export const createSession = async (employee, data) => {
   const context = requireEmployee(employee);
-  await validatePatientReference(data.patientId, context.hospitalId);
-  if (data.doctorId) {
+  if (context.role === "doctor") {
+    if (String(data.doctorId) !== String(context.employeeId)) {
+      throw new AppError(403, "Doctors may only assign sessions to themselves");
+    }
     await validateDoctorReference(data.doctorId, context.hospitalId);
-  }
-  if (
-    context.role === "doctor"
-    && data.doctorId
-    && String(data.doctorId) !== String(context.employeeId)
-  ) {
-    throw new AppError(403, "Doctors may only assign sessions to themselves");
+    await assertDoctorPatientAssignment(
+      context.employeeId,
+      context.hospitalId,
+      data.patientId
+    );
+  } else {
+    await validatePatientReference(data.patientId, context.hospitalId);
+    if (data.doctorId) {
+      await validateDoctorReference(data.doctorId, context.hospitalId);
+    }
   }
   if (
     Object.hasOwn(data, "medicalNotes")
@@ -271,7 +302,6 @@ export const updateSession = async (sessionId, employee, data) => {
   ) {
     throw new AppError(403, "Insufficient permissions to update medical notes");
   }
-  await validateReferences(updates, context.hospitalId);
 
   const current = await Session.findOne({
     _id: sessionId,
@@ -282,6 +312,14 @@ export const updateSession = async (sessionId, employee, data) => {
   if (current.status !== "requested") {
     throw new AppError(409, "Only requested sessions can be updated");
   }
+  if (context.role === "doctor" && Object.hasOwn(updates, "patientId")) {
+    await assertDoctorPatientAssignment(
+      context.employeeId,
+      context.hospitalId,
+      updates.patientId
+    );
+  }
+  await validateReferences(updates, context.hospitalId);
   if (
     context.role === "doctor"
     && Object.hasOwn(updates, "doctorId")

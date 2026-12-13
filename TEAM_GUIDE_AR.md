@@ -1,4 +1,5 @@
-API Base URL: http://localhost:3000/api
+Backend API URL: http://localhost:5000/api
+Frontend requests use the same-origin `/api` path. Each Vite app proxies `/api` to `http://localhost:5000` by default; set `VITE_API_PROXY_TARGET` in the app's local Vite environment only when the Backend port differs. Leave `VITE_API_BASE_URL` unset for this proxied local setup. Direct cross-origin API requests require the Backend CORS allowlist to include that app's origin.
 
 ## Authentication
 

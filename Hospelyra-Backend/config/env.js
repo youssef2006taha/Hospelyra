@@ -11,11 +11,12 @@ const missingVariables = requiredVariables.filter(
   (name) => !process.env[name]?.trim()
 );
 
-const frontendUrl = process.env.FRONTEND_URL?.trim()
+const configuredFrontendOrigins = process.env.FRONTEND_ORIGINS?.trim();
+const legacyFrontendUrl = process.env.FRONTEND_URL?.trim()
   || (process.env.NODE_ENV === "production" ? "" : "http://localhost:5173");
 
-if (!frontendUrl) {
-  missingVariables.push("FRONTEND_URL");
+if (!configuredFrontendOrigins && !legacyFrontendUrl) {
+  missingVariables.push("FRONTEND_URL or FRONTEND_ORIGINS");
 }
 
 if (missingVariables.length > 0) {
@@ -33,15 +34,25 @@ if (!Number.isInteger(bcryptRounds) || bcryptRounds < 4 || bcryptRounds > 31) {
   throw new Error("BCRYPTION_STRONG must be an integer between 4 and 31");
 }
 
-let parsedFrontendUrl;
-try {
-  parsedFrontendUrl = new URL(frontendUrl);
-} catch {
-  throw new Error("FRONTEND_URL must be a valid HTTP or HTTPS URL");
+const frontendUrls = configuredFrontendOrigins
+  ? configuredFrontendOrigins.split(",").map((value) => value.trim()).filter(Boolean)
+  : [legacyFrontendUrl];
+if (frontendUrls.length === 0) {
+  throw new Error("FRONTEND_ORIGINS must contain at least one URL");
 }
 
-if (!["http:", "https:"].includes(parsedFrontendUrl.protocol)) {
-  throw new Error("FRONTEND_URL must use HTTP or HTTPS");
-}
+export const FRONTEND_ORIGINS = [...new Set(frontendUrls.map((frontendUrl) => {
+  let parsedFrontendUrl;
+  try {
+    parsedFrontendUrl = new URL(frontendUrl);
+  } catch {
+    throw new Error("FRONTEND_URL and FRONTEND_ORIGINS entries must be valid HTTP or HTTPS URLs");
+  }
 
-export const FRONTEND_ORIGIN = parsedFrontendUrl.origin;
+  if (!["http:", "https:"].includes(parsedFrontendUrl.protocol)) {
+    throw new Error("FRONTEND_URL and FRONTEND_ORIGINS entries must use HTTP or HTTPS");
+  }
+  return parsedFrontendUrl.origin;
+}))];
+
+export const FRONTEND_ORIGIN = FRONTEND_ORIGINS[0];

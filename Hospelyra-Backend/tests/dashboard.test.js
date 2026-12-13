@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import mongoose from "mongoose";
+import { installTokenRevocationStore } from "./tokenRevocationStore.js";
 
 process.env.TOKEN_SECRET = crypto.randomBytes(32).toString("hex");
 process.env.TOKEN_EXPIRED = "1h";
@@ -19,6 +20,7 @@ const [
   { default: Session },
   { default: Subscription },
   { default: Plan },
+  { default: RevokedToken },
   { signToken },
 ] = await Promise.all([
   import("../app.js"),
@@ -29,8 +31,11 @@ const [
   import("../models/Session.model.js"),
   import("../models/Subscription.model.js"),
   import("../models/Plan.model.js"),
+  import("../models/RevokedToken.model.js"),
   import("../utils/jwt.js"),
 ]);
+
+installTokenRevocationStore(RevokedToken);
 
 const stub = (context, object, name, replacement) => {
   const original = object[name];

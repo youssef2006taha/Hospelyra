@@ -33,3 +33,8 @@ desktop.ini
 # Temporary files
 *.tmp
 *.temp
+*.swp
+*.swo
+*.bak
+.cache/
+.vite/

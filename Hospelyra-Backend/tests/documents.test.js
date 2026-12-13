@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { Writable } from "node:stream";
 import mongoose from "mongoose";
+import { installTokenRevocationStore } from "./tokenRevocationStore.js";
 
 process.env.TOKEN_SECRET = crypto.randomBytes(32).toString("hex");
 process.env.TOKEN_EXPIRED = "1h";
@@ -10,6 +11,7 @@ process.env.BCRYPTION_STRONG = "4";
 process.env.NODE_ENV = "test";
 process.env.MONGO_URL ||= "mongodb://127.0.0.1:27017/hospelyra_test";
 process.env.FRONTEND_URL = "http://localhost:5173";
+process.env.FRONTEND_ORIGINS = "http://localhost:5173,https://admin.example.test";
 process.env.CLOUDINARY_CLOUD_NAME = "test-cloud";
 process.env.CLOUDINARY_API_KEY = "test-key";
 process.env.CLOUDINARY_API_SECRET = "test-secret";
@@ -21,6 +23,7 @@ const [
   { default: Hospital },
   { default: Patient },
   { default: Subscription },
+  { default: RevokedToken },
   { signToken },
   { v2: cloudinary },
 ] = await Promise.all([
@@ -30,9 +33,12 @@ const [
   import("../models/Hospital.model.js"),
   import("../models/Patient.model.js"),
   import("../models/Subscription.model.js"),
+  import("../models/RevokedToken.model.js"),
   import("../utils/jwt.js"),
   import("cloudinary"),
 ]);
+
+installTokenRevocationStore(RevokedToken);
 
 const stub = (context, object, name, replacement) => {
   const original = object[name];
@@ -77,6 +83,8 @@ const setup = async (t) => {
     manager: {
       identityDocument: "legacy/manager-id.pdf",
       ownershipDocuments: ["legacy/ownership.pdf"],
+      ownershipVersion: 0,
+      ownershipUploadReceipts: [],
     },
   };
   const platformAdmin = {
@@ -97,6 +105,12 @@ const setup = async (t) => {
     isActive: true,
     hospitalId,
   };
+  const doctor = {
+    _id: new mongoose.Types.ObjectId(),
+    role: "doctor",
+    isActive: true,
+    hospitalId,
+  };
   const patient = {
     _id: new mongoose.Types.ObjectId(),
     hospitalId,
@@ -106,6 +120,7 @@ const setup = async (t) => {
   const state = {
     cloudFailure: false,
     hospitalUpdateFailure: false,
+    hospitalUpdateFailureAfterCommit: false,
     uploadDelayMs: 0,
     uploads: [],
     deletions: [],
@@ -121,6 +136,7 @@ const setup = async (t) => {
   const employees = new Map([
     [adminEmployee._id.toString(), adminEmployee],
     [receptionist._id.toString(), receptionist],
+    [doctor._id.toString(), doctor],
   ]);
   stub(t, User, "findById", (id) => queryResult(users.get(String(id)) || null));
   stub(t, Employee, "findById", (id) => queryResult(employees.get(String(id)) || null));
@@ -134,6 +150,7 @@ const setup = async (t) => {
           manager: {
             ...hospital.manager,
             ownershipDocuments: [...hospital.manager.ownershipDocuments],
+            ownershipUploadReceipts: [...hospital.manager.ownershipUploadReceipts],
           },
         }
         : null;
@@ -161,6 +178,18 @@ const setup = async (t) => {
     ) {
       return null;
     }
+    if (filter.$and) {
+      const expectedVersion = filter.$and[0].$or[0]["manager.ownershipVersion"];
+      const hasReceipt = hospital.manager.ownershipUploadReceipts.some(
+        (receipt) => receipt.requestId === filter.$and[1]["manager.ownershipUploadReceipts.requestId"].$ne,
+      );
+      if (
+        (hospital.manager.ownershipVersion !== expectedVersion && hospital.manager.ownershipVersion !== undefined)
+        || hasReceipt
+      ) {
+        return null;
+      }
+    }
     if (update.$set?.["manager.identityDocument"]) {
       hospital.manager.identityDocument = update.$set["manager.identityDocument"];
     }
@@ -173,6 +202,18 @@ const setup = async (t) => {
       hospital.manager.ownershipDocuments.push(
         ...additions
       );
+      if (update.$push["manager.ownershipUploadReceipts"]) {
+        hospital.manager.ownershipUploadReceipts.push(
+          update.$push["manager.ownershipUploadReceipts"],
+        );
+      }
+      if (update.$inc?.["manager.ownershipVersion"]) {
+        hospital.manager.ownershipVersion += update.$inc["manager.ownershipVersion"];
+      }
+    }
+    if (state.hospitalUpdateFailureAfterCommit) {
+      state.hospitalUpdateFailureAfterCommit = false;
+      throw new Error("mock lost database acknowledgement");
     }
     return hospital;
   });
@@ -275,6 +316,7 @@ const setup = async (t) => {
     hospitalAccount,
     adminEmployee,
     receptionist,
+    doctor,
     patient,
     foreignPatientId,
     state,
@@ -285,14 +327,17 @@ const setup = async (t) => {
   };
 };
 
-const formRequest = (url, token, field, files, method = "POST") => {
+const formRequest = (url, token, field, files, method = "POST", extraHeaders = {}) => {
   const body = new FormData();
   for (const [file, name] of files) {
     body.append(field, file, name);
   }
   return fetch(url, {
     method,
-    headers: token ? { authorization: `Bearer ${token}` } : {},
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...extraHeaders,
+    },
     body,
   });
 };
@@ -452,7 +497,21 @@ test("pending applicants can upload and retrieve only their own private hospital
 test("patient guardian document operations enforce role and hospital isolation", async (t) => {
   const context = await setup(t);
   const adminToken = context.tokenForEmployee(context.adminEmployee);
+  const doctorToken = context.tokenForEmployee(context.doctor);
   const ownPatientUrl = `${context.baseUrl}/patients/${context.patient._id}/guardian-identity`;
+  const doctorRead = await fetch(ownPatientUrl, {
+    headers: { authorization: `Bearer ${doctorToken}` },
+  });
+  assert.equal(doctorRead.status, 403);
+  const doctorUpload = await formRequest(
+    ownPatientUrl,
+    doctorToken,
+    "file",
+    [[pdfFile("doctor-guardian.pdf"), "doctor-guardian.pdf"]]
+  );
+  assert.equal(doctorUpload.status, 403);
+  assert.equal(context.state.uploads.length, 0);
+
   const ownUpload = await formRequest(
     ownPatientUrl,
     adminToken,
@@ -511,7 +570,7 @@ test("Cloudinary failure leaves existing document references unchanged", async (
   assert.equal(context.state.updateCalls, 0);
 });
 
-test("database failure cleans up the newly uploaded private document", async (t) => {
+test("ambiguous database failure retains the potentially committed private document", async (t) => {
   const context = await setup(t);
   context.state.hospitalUpdateFailure = true;
   const response = await formRequest(
@@ -523,8 +582,7 @@ test("database failure cleans up the newly uploaded private document", async (t)
   assert.equal(response.status, 500);
   assert.equal(context.hospital.manager.identityDocument, "legacy/manager-id.pdf");
   assert.equal(context.state.uploads.length, 1);
-  assert.equal(context.state.deletions.length, 1);
-  assert.equal(context.state.deletions[0].options.type, "authenticated");
+  assert.equal(context.state.deletions.length, 0);
 });
 
 test("ownership uploads preserve existing references and enforce the total document cap", async (t) => {
@@ -597,6 +655,127 @@ test("concurrent ownership appends enforce the atomic total limit and clean reje
   assert.ok(context.state.ownershipUpdateFilters.every((filter) => filter.$expr));
   const rejectedResponse = first.status === 400 ? first : second;
   assert.match((await rejectedResponse.json()).message, /at most 10 ownership documents/i);
+});
+
+test("ownership upload idempotency replays the original append and rejects a changed payload", async (t) => {
+  const context = await setup(t);
+  const requestId = crypto.randomUUID();
+  const url = `${context.baseUrl}/hospitals/me/ownership`;
+  const token = context.tokenForHospital;
+  const upload = () => formRequest(
+    url,
+    token,
+    "files",
+    [[pdfFile("ownership.pdf"), "ownership.pdf"]],
+    "POST",
+    { "Idempotency-Key": requestId },
+  );
+  const first = await upload();
+  assert.equal(first.status, 200);
+  const firstBody = await first.json();
+  const references = [...context.hospital.manager.ownershipDocuments];
+  assert.equal(context.hospital.manager.ownershipUploadReceipts.length, 1);
+
+  const replay = await upload();
+  assert.equal(replay.status, 200);
+  assert.deepEqual((await replay.json()).data.documentReferences, firstBody.data.documentReferences);
+  assert.deepEqual(context.hospital.manager.ownershipDocuments, references);
+  assert.equal(context.state.uploads.length, 1);
+
+  const changedPayload = await formRequest(
+    url,
+    token,
+    "files",
+    [[new Blob(["%PDF-1.7\ndifferent document"], { type: "application/pdf" }), "different.pdf"]],
+    "POST",
+    { "Idempotency-Key": requestId },
+  );
+  assert.equal(changedPayload.status, 409);
+  assert.deepEqual(context.hospital.manager.ownershipDocuments, references);
+  assert.deepEqual(firstBody.data.documentReferences, references);
+});
+
+test("ownership retry recovers an append after its database acknowledgement is lost", async (t) => {
+  const context = await setup(t);
+  context.state.hospitalUpdateFailureAfterCommit = true;
+  const requestId = crypto.randomUUID();
+  const url = `${context.baseUrl}/hospitals/me/ownership`;
+  const submit = () => formRequest(
+    url,
+    context.tokenForHospital,
+    "files",
+    [[pdfFile("ownership.pdf"), "ownership.pdf"]],
+    "POST",
+    { "Idempotency-Key": requestId },
+  );
+
+  const uncertainResponse = await submit();
+  assert.equal(uncertainResponse.status, 500);
+  assert.equal(context.hospital.manager.ownershipDocuments.length, 2);
+  assert.equal(context.hospital.manager.ownershipUploadReceipts.length, 1);
+  const committedReferences = [...context.hospital.manager.ownershipDocuments];
+  assert.equal(context.state.deletions.length, 0);
+
+  const retryResponse = await submit();
+  assert.equal(retryResponse.status, 200);
+  assert.deepEqual(
+    (await retryResponse.json()).data.documentReferences,
+    committedReferences,
+  );
+  assert.deepEqual(context.hospital.manager.ownershipDocuments, committedReferences);
+  assert.equal(context.state.uploads.length, 1);
+  assert.equal(context.state.deletions.length, 0);
+});
+
+test("concurrent retries with one ownership upload request ID append only once", async (t) => {
+  const context = await setup(t);
+  context.hospital.status = "pending";
+  context.state.uploadDelayMs = 25;
+  const requestId = crypto.randomUUID();
+  const token = context.tokenForApplication();
+  const url = `${context.baseUrl}/applications/me/ownership`;
+  const submit = () => formRequest(
+    url,
+    token,
+    "files",
+    [[pdfFile(), "ownership.pdf"]],
+    "POST",
+    { "Idempotency-Key": requestId },
+  );
+  const [first, second] = await Promise.all([submit(), submit()]);
+  assert.deepEqual([first.status, second.status], [200, 200]);
+  assert.equal(context.hospital.manager.ownershipDocuments.length, 2);
+  assert.equal(context.hospital.manager.ownershipUploadReceipts.length, 1);
+  assert.equal(context.state.uploads.length, 2);
+  assert.equal(context.state.deletions.length, 1);
+});
+
+test("CORS allows configured origins and idempotency-key preflights", async (t) => {
+  const context = await setup(t);
+  const allowed = await fetch(`${context.baseUrl}/applications/me/manager-identity`, {
+    method: "OPTIONS",
+    headers: {
+      origin: "http://localhost:5173",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "authorization,content-type,idempotency-key",
+    },
+  });
+  assert.equal(allowed.headers.get("access-control-allow-origin"), "http://localhost:5173");
+  assert.match(allowed.headers.get("access-control-allow-headers"), /idempotency-key/i);
+
+  const secondAllowedOrigin = await fetch(
+    `${context.baseUrl}/applications/me/manager-identity`,
+    { headers: { origin: "https://admin.example.test" } },
+  );
+  assert.equal(
+    secondAllowedOrigin.headers.get("access-control-allow-origin"),
+    "https://admin.example.test",
+  );
+
+  const denied = await fetch(`${context.baseUrl}/applications/me/manager-identity`, {
+    headers: { origin: "https://unapproved.example.test" },
+  });
+  assert.equal(denied.headers.get("access-control-allow-origin"), null);
 });
 
 test("patient guardian document references cannot be overwritten through patient updates", async () => {

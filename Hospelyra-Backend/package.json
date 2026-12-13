@@ -26,10 +26,15 @@
     "multer": "^2.4.0",
     "nodemailer": "^10.1.7",
     "slugify": "^1.6.9",
-    "swagger-jsdoc": "^6.3.0",
+    "swagger-jsdoc": "6.2.8",
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "3.1.11"
+  },
+  "overrides": {
+    "swagger-jsdoc": {
+      "glob": "14.0.6"
+    }
   }
 }

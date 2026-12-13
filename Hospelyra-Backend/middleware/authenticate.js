@@ -3,6 +3,7 @@ import User from "../models/User.model.js";
 import Employee from "../models/Employee.model.js";
 import Hospital from "../models/Hospital.model.js";
 import { verifyToken } from "../utils/jwt.js";
+import { isTokenRevoked } from "../services/tokenRevocation.service.js";
 import { EMPLOYEE_ROLES, PLATFORM_ROLES } from "./authorization.js";
 
 const rejectAuthentication = (response) => response.status(401).json({
@@ -31,6 +32,17 @@ export const authenticate = async (request, response, next) => {
   if (!payload || typeof payload !== "object" || typeof payload._id !== "string") {
     return rejectAuthentication(response);
   }
+
+  if (await isTokenRevoked(bearerToken)) {
+    return rejectAuthentication(response);
+  }
+
+  const tokenExpiration = Number.isSafeInteger(payload.exp)
+    ? new Date(payload.exp * 1000)
+    : null;
+  const expiresAt = tokenExpiration && !Number.isNaN(tokenExpiration.getTime())
+    ? tokenExpiration
+    : undefined;
 
   if (payload.accountType === "platform" && PLATFORM_ROLES.includes(payload.role)) {
     const user = await User.findById(payload._id);
@@ -63,6 +75,8 @@ export const authenticate = async (request, response, next) => {
     };
     request.authenticatedAccount = user;
     request.authenticatedHospital = hospital;
+    request.authenticatedToken = bearerToken;
+    request.authenticatedTokenExpiresAt = expiresAt;
     return next();
   }
 
@@ -99,6 +113,8 @@ export const authenticate = async (request, response, next) => {
     };
     request.authenticatedAccount = employee;
     request.authenticatedHospital = hospital;
+    request.authenticatedToken = bearerToken;
+    request.authenticatedTokenExpiresAt = expiresAt;
     return next();
   }
 

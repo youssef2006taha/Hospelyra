@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
+import { installTokenRevocationStore } from "./tokenRevocationStore.js";
 
 process.env.TOKEN_SECRET = crypto.randomBytes(32).toString("hex");
 process.env.TOKEN_EXPIRED = "1h";
@@ -17,6 +18,7 @@ const [
   { default: Hospital },
   { default: Patient },
   { default: Subscription },
+  { default: RevokedToken },
   { loginPlatform },
   { loginEmployee },
   { authenticate },
@@ -57,6 +59,7 @@ const [
   import("../models/Hospital.model.js"),
   import("../models/Patient.model.js"),
   import("../models/Subscription.model.js"),
+  import("../models/RevokedToken.model.js"),
   import("../services/platformAuth.service.js"),
   import("../services/employeeAuth.service.js"),
   import("../middleware/authenticate.js"),
@@ -76,6 +79,8 @@ const [
   import("../validators/employee.validator.js"),
   import("../validators/patient.validator.js"),
 ]);
+
+const revokedTokenRecords = installTokenRevocationStore(RevokedToken);
 
 const password = "ExamplePass123!";
 const hospitalId = new mongoose.Types.ObjectId();
@@ -178,6 +183,8 @@ test("platform login handles valid, invalid, inactive, unverified, and unapprove
   });
 
   const result = await loginPlatform({ email: " ADMIN@example.com ", password });
+  const secondSession = await loginPlatform({ email: user.email, password });
+  assert.notEqual(result.token, secondSession.token);
   assert.equal(verifyToken(result.token).accountType, "platform");
   assert.equal(verifyToken(result.token).role, "platformAdmin");
   await assert.rejects(loginPlatform({ email: user.email, password: "WrongPass123!" }), {
@@ -228,6 +235,12 @@ test("employee login requires the identified approved hospital and an active emp
     email: employee.email,
     password,
   });
+  const secondSession = await loginEmployee({
+    hospitalCode: hospital.hospitalCode,
+    email: employee.email,
+    password,
+  });
+  assert.notEqual(result.token, secondSession.token);
   const payload = verifyToken(result.token);
   assert.equal(payload.accountType, "employee");
   assert.equal(payload.hospitalId, String(hospitalId));
@@ -372,7 +385,7 @@ test("login requests are limited to ten per IP during a 60-second window", () =>
   assert.ok(Number(response.headers["Retry-After"]) <= 60);
 });
 
-test("HTTP routes return JWTs and accept Bearer tokens without cookies", async (t) => {
+test("HTTP auth routes issue, authenticate, and revoke bearer tokens per session", async (t) => {
   const user = {
     _id: new mongoose.Types.ObjectId(),
     username: "Platform Admin",
@@ -405,6 +418,10 @@ test("HTTP routes return JWTs and accept Bearer tokens without cookies", async (
     server.once("error", reject);
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const logout = (path, token) => fetch(`${baseUrl}${path}`, {
+    method: "POST",
+    ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+  });
 
   const preflight = await fetch(`${baseUrl}/api/auth/platform/me`, {
     method: "OPTIONS",
@@ -434,6 +451,44 @@ test("HTTP routes return JWTs and accept Bearer tokens without cookies", async (
   });
   assert.equal(platformMe.status, 200);
 
+  const platformLogoutPath = "/api/auth/platform/logout";
+  assert.equal((await logout(platformLogoutPath)).status, 401);
+  assert.equal((await logout(platformLogoutPath, "invalid")).status, 401);
+  const expiredPlatformToken = jwt.sign(
+    { _id: user._id.toString(), role: user.role, accountType: "platform" },
+    process.env.TOKEN_SECRET,
+    { expiresIn: -1 }
+  );
+  assert.equal((await logout(platformLogoutPath, expiredPlatformToken)).status, 401);
+
+  const otherPlatformToken = signToken({
+    _id: user._id.toString(),
+    role: user.role,
+    accountType: "platform",
+  }, "2h");
+  assert.notEqual(otherPlatformToken, platformBody.data.token);
+  assert.equal((await fetch(`${baseUrl}/api/auth/platform/me`, {
+    headers: { authorization: `Bearer ${otherPlatformToken}` },
+  })).status, 200);
+
+  const platformLogoutResponse = await logout(platformLogoutPath, platformBody.data.token);
+  assert.equal(platformLogoutResponse.status, 200);
+  assert.deepEqual(await platformLogoutResponse.json(), {
+    success: true,
+    data: { loggedOut: true },
+  });
+  assert.equal(revokedTokenRecords.size, 1);
+  assert.deepEqual(
+    [...revokedTokenRecords.values()][0],
+    new Date(verifyToken(platformBody.data.token).exp * 1000)
+  );
+  assert.equal((await fetch(`${baseUrl}/api/auth/platform/me`, {
+    headers: { authorization: `Bearer ${platformBody.data.token}` },
+  })).status, 401);
+  assert.equal((await fetch(`${baseUrl}/api/auth/platform/me`, {
+    headers: { authorization: `Bearer ${otherPlatformToken}` },
+  })).status, 200);
+
   const employeeResponse = await fetch(`${baseUrl}/api/auth/employee/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -453,10 +508,56 @@ test("HTTP routes return JWTs and accept Bearer tokens without cookies", async (
   });
   assert.equal(employeeMe.status, 200);
 
+  const employeeLogoutPath = "/api/auth/employee/logout";
+  assert.equal((await logout(employeeLogoutPath)).status, 401);
+  assert.equal((await logout(employeeLogoutPath, "invalid")).status, 401);
+  const expiredEmployeeToken = jwt.sign(
+    {
+      _id: employee._id.toString(),
+      role: employee.role,
+      hospitalId: employee.hospitalId.toString(),
+      accountType: "employee",
+    },
+    process.env.TOKEN_SECRET,
+    { expiresIn: -1 }
+  );
+  assert.equal((await logout(employeeLogoutPath, expiredEmployeeToken)).status, 401);
+
+  const otherEmployeeToken = signToken({
+    _id: employee._id.toString(),
+    role: employee.role,
+    hospitalId: employee.hospitalId.toString(),
+    accountType: "employee",
+  }, "2h");
+  assert.notEqual(otherEmployeeToken, employeeBody.data.token);
+  assert.equal((await fetch(`${baseUrl}/api/auth/employee/me`, {
+    headers: { authorization: `Bearer ${otherEmployeeToken}` },
+  })).status, 200);
+
   const wrongAccountRoute = await fetch(`${baseUrl}/api/auth/platform/me`, {
     headers: { authorization: `Bearer ${employeeBody.data.token}` },
   });
   assert.equal(wrongAccountRoute.status, 403);
+
+  assert.equal((await logout(employeeLogoutPath, otherPlatformToken)).status, 403);
+  assert.equal((await logout(platformLogoutPath, employeeBody.data.token)).status, 403);
+  const employeeLogoutResponse = await logout(employeeLogoutPath, employeeBody.data.token);
+  assert.equal(employeeLogoutResponse.status, 200);
+  assert.deepEqual(await employeeLogoutResponse.json(), {
+    success: true,
+    data: { loggedOut: true },
+  });
+  assert.equal(revokedTokenRecords.size, 2);
+  assert.deepEqual(
+    [...revokedTokenRecords.values()][1],
+    new Date(verifyToken(employeeBody.data.token).exp * 1000)
+  );
+  assert.equal((await fetch(`${baseUrl}/api/auth/employee/me`, {
+    headers: { authorization: `Bearer ${employeeBody.data.token}` },
+  })).status, 401);
+  assert.equal((await fetch(`${baseUrl}/api/auth/employee/me`, {
+    headers: { authorization: `Bearer ${otherEmployeeToken}` },
+  })).status, 200);
 });
 
 test("JSON parser errors return matching safe client error messages", async (t) => {
@@ -1752,6 +1853,13 @@ test("Patient management routes enforce employee access and hospital-scoped oper
     isActive: true,
     hospitalId: pendingHospitalId,
   };
+  const doctorId = new mongoose.Types.ObjectId();
+  const doctor = {
+    _id: doctorId,
+    role: "doctor",
+    isActive: true,
+    hospitalId: linkedHospitalId,
+  };
   const hospitalAccount = {
     _id: hospitalAccountId,
     role: "hospitalAccount",
@@ -1795,6 +1903,7 @@ test("Patient management routes enforce employee access and hospital-scoped oper
     [employeeId.toString(), employee],
     [supervisorId.toString(), supervisor],
     [pendingEmployeeId.toString(), pendingEmployee],
+    [doctorId.toString(), doctor],
   ]);
   const duplicatePatientError = () => {
     const error = new Error("duplicate patient email");
@@ -1920,6 +2029,12 @@ test("Patient management routes enforce employee access and hospital-scoped oper
     hospitalId: linkedHospitalId.toString(),
     accountType: "employee",
   });
+  const doctorToken = signToken({
+    _id: doctorId.toString(),
+    role: "doctor",
+    hospitalId: linkedHospitalId.toString(),
+    accountType: "employee",
+  });
   const pendingEmployeeToken = signToken({
     _id: pendingEmployeeId.toString(),
     role: "doctor",
@@ -1964,6 +2079,15 @@ test("Patient management routes enforce employee access and hospital-scoped oper
   assert.equal(platformAdminDenied.status, 403);
   const pendingEmployeeDenied = await send("/", "GET", undefined, pendingEmployeeToken);
   assert.equal(pendingEmployeeDenied.status, 401);
+  for (const [method, path, body] of [
+    ["GET", "/", undefined],
+    ["GET", `/${alice._id}`, undefined],
+    ["POST", "/", { name: "Doctor-created patient" }],
+    ["PATCH", `/${alice._id}`, { name: "Doctor-updated patient" }],
+  ]) {
+    const doctorDenied = await send(path, method, body, doctorToken);
+    assert.equal(doctorDenied.status, 403, `${method} ${path} should deny Doctors`);
+  }
 
   const createPayload = {
     name: "New Patient",

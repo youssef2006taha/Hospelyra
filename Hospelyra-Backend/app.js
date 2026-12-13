@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import swaggerUi from "swagger-ui-express";
-import { FRONTEND_ORIGIN } from "./config/env.js";
+import { FRONTEND_ORIGINS } from "./config/env.js";
 import swaggerSpec from "./docs/swagger.js";
 import platformAuthRoutes from "./routes/platformAuth.routes.js";
 import employeeAuthRoutes from "./routes/employeeAuth.routes.js";
@@ -18,8 +18,13 @@ import dashboardRoutes from "./routes/dashboard.routes.js";
 const app = express();
 
 app.use(cors({
-  origin: FRONTEND_ORIGIN,
-  allowedHeaders: ["Authorization", "Content-Type"],
+  origin: (origin, callback) => {
+    if (!origin || FRONTEND_ORIGINS.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(null, false);
+  },
+  allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
 }));
 app.use(express.json());
 

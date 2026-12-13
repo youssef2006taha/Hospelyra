@@ -73,10 +73,11 @@ values in client code.
 | --- | --- | --- |
 | `MONGO_URL` | Yes | MongoDB connection string. The application does not start its HTTP listener if the connection fails. |
 | `TOKEN_SECRET` | Yes | Secret used to sign and verify JWTs. Use a strong private value. |
-| `FRONTEND_URL` | Required in production; otherwise optional | Allowed CORS origin. Defaults to `http://localhost:5173` outside production. It must be an HTTP or HTTPS URL. |
+| `FRONTEND_URL` | Required in production unless `FRONTEND_ORIGINS` is set | Single allowed CORS origin. Defaults to `http://localhost:5173` outside production. It must be an HTTP or HTTPS URL. |
+| `FRONTEND_ORIGINS` | Optional | Comma-separated CORS origin allowlist for deployments with multiple frontend applications. When set, it takes precedence over `FRONTEND_URL`. Entries must be valid HTTP or HTTPS URLs. |
 | `PORT` | No | HTTP port; defaults to `3000`. |
 | `TOKEN_EXPIRED` | No | Default JWT lifetime; defaults to `7d`. Must be a positive number optionally followed by `ms`, `s`, `m`, `h`, `d`, `w`, or `y`. The applicant-document token has a separate fixed one-hour lifetime. |
-| `NODE_ENV` | No | Runtime mode; defaults to `development`. In `production`, `FRONTEND_URL` must be set. |
+| `NODE_ENV` | No | Runtime mode; defaults to `development`. In `production`, at least one of `FRONTEND_URL` or `FRONTEND_ORIGINS` must be set. |
 | `BCRYPTION_STRONG` | No | Password-hashing rounds; defaults to `10`, and must be an integer from `4` through `31`. |
 | `CLOUDINARY_CLOUD_NAME` | No for startup; required for document storage | Cloudinary cloud name. |
 | `CLOUDINARY_API_KEY` | No for startup; required for document storage | Cloudinary API key. |
@@ -91,7 +92,7 @@ return a configuration error.
 - Local base URL: `http://localhost:3000/api` (unless `PORT` is changed).
 - API prefix: `/api`.
 - The server accepts JSON request bodies and allows CORS requests from the
-  configured `FRONTEND_URL` origin.
+  configured `FRONTEND_URL` origin or an entry in `FRONTEND_ORIGINS`.
 
 Example Axios configuration:
 
@@ -308,11 +309,11 @@ private-link behavior.
 | Method and route | Authentication / permission | Request | Success and notable errors |
 | --- | --- | --- | --- |
 | `POST /api/documents/applications/me/manager-identity` | One-hour hospital applicant document token | Multipart file field `file` (one document). | `200`: `data.documentUploaded: true`. `400`, `401`, `403`, `413`, `502`, `503`. |
-| `POST /api/documents/applications/me/ownership` | One-hour hospital applicant document token | Multipart repeated file field `files` (up to five). | `200`: `data.documentUploaded: true`. `400`, `401`, `403`, `413`, `502`, `503`; total limit is ten ownership documents. |
+| `POST /api/documents/applications/me/ownership` | One-hour hospital applicant document token | Multipart repeated file field `files` (up to five); optional UUID `Idempotency-Key` header. | `200`: `data.documentUploaded: true`. With the same key and identical file bytes/order, retries do not append again. Reusing the key with a different payload returns `409`. `400`, `401`, `403`, `413`, `502`, `503`; total limit is ten ownership documents. |
 | `GET /api/documents/applications/me/manager-identity` | One-hour token, pending application only | No body. | `200`: `data.url` is a short-lived private download link. `401`, `403`, `404`, `502`, `503`. |
 | `GET /api/documents/applications/me/ownership/:index` | One-hour token, pending application only | Path `index`: zero-based non-negative integer. | `200`: `data.url` private link. `400`, `401`, `403`, `404`, `502`, `503`. |
 | `POST /api/documents/hospitals/me/manager-identity` | Bearer; owning approved `hospitalAccount` | Multipart file field `file`. | `200`: `data.documentReference` (private reference). Replaces the prior manager identity document. `400`, `401`, `403`, `413`, `502`, `503`. |
-| `POST /api/documents/hospitals/me/ownership` | Bearer; owning approved `hospitalAccount` | Multipart repeated file field `files`; up to five files per request and ten total. | `200`: `data.documentReferences`. Appends without removing current documents. `400`, `401`, `403`, `413`, `502`, `503`. |
+| `POST /api/documents/hospitals/me/ownership` | Bearer; owning approved `hospitalAccount` | Multipart repeated file field `files`; up to five files per request and ten total; optional UUID `Idempotency-Key` header. | `200`: `data.documentReferences`. Appends without removing current documents. With the same key and identical file bytes/order, retries return the original reference snapshot without appending again; a changed payload with that key returns `409`. `400`, `401`, `403`, `409`, `413`, `502`, `503`. |
 | `GET /api/documents/hospitals/me/manager-identity` | Bearer; owning approved `hospitalAccount` | No body. | `200`: `data.url` private link. `401`, `403`, `404`, `502`, `503`. |
 | `GET /api/documents/hospitals/me/ownership/:index` | Bearer; owning approved `hospitalAccount` | Path `index`: zero-based non-negative integer. | `200`: `data.url` private link. `400`, `401`, `403`, `404`, `502`, `503`. |
 | `GET /api/documents/hospitals/:id/manager-identity` | Bearer; `superAdmin`/`platformAdmin`; hospital must still be pending | Path `id`: hospital ID. | `200`: `data.url` private link. `400`, `401`, `403`, `404`, `502`, `503`. |
@@ -370,9 +371,13 @@ For ownership documents, append every file using the same `files` field:
 ```js
 const form = new FormData();
 for (const file of selectedFiles) form.append("files", file);
+const ownershipRequestId = crypto.randomUUID(); // Persist and reuse this value when retrying the same batch.
 
 await api.post("/documents/hospitals/me/ownership", form, {
-  headers: { Authorization: `Bearer ${token}` },
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Idempotency-Key": ownershipRequestId,
+  },
 });
 ```
 
@@ -563,7 +568,7 @@ controllers.
 
 The repository does not specify a supported Node.js version. It also does not
 include a production Cloudinary integration result in the codebase. Configure
-MongoDB, `TOKEN_SECRET`, the allowed `FRONTEND_URL`, and Cloudinary before
+MongoDB, `TOKEN_SECRET`, the allowed frontend origin(s), and Cloudinary before
 using the corresponding runtime features.
 
 The administrator hospital-creation route and approval workflow check the

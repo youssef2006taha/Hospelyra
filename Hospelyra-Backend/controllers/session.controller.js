@@ -4,6 +4,7 @@ import {
   completeSession,
   createSession,
   getSession,
+  listAvailableDoctors,
   listSessions,
   rejectSession,
   updateSession,
@@ -53,6 +54,20 @@ const sendSession = (response, session, statusCode, request) => (
     },
   })
 );
+
+export const listAvailableDoctorsController = async (request, response, next) => {
+  try {
+    const doctors = await listAvailableDoctors(request.authenticatedAccount);
+    return response.status(200).json({
+      success: true,
+      data: {
+        doctors: doctors.map(({ _id, name }) => ({ _id, name })),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
 
 export const createSessionController = async (request, response, next) => {
   try {

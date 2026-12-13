@@ -33,10 +33,11 @@ export const uploadHospitalOwnershipDocumentsController = async (request, respon
     const hospital = await uploadHospitalOwnershipDocuments(
       request.authenticatedHospital,
       request.authenticatedAccount,
-      request.files
+      request.files,
+      request.get("Idempotency-Key")
     );
     return sendDocumentResult(response, {
-      documentReferences: hospital.manager.ownershipDocuments,
+      documentReferences: hospital.documentReferences,
     });
   } catch (error) {
     return next(error);
@@ -61,7 +62,8 @@ export const uploadHospitalApplicationOwnershipDocumentsController = async (requ
     await uploadHospitalApplicationOwnershipDocuments(
       request.authenticatedHospital,
       request.authenticatedAccount,
-      request.files
+      request.files,
+      request.get("Idempotency-Key")
     );
     return sendDocumentResult(response, { documentUploaded: true });
   } catch (error) {

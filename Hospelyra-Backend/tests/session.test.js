@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import mongoose from "mongoose";
+import { installTokenRevocationStore } from "./tokenRevocationStore.js";
 
 process.env.TOKEN_SECRET = crypto.randomBytes(32).toString("hex");
 process.env.TOKEN_EXPIRED = "1h";
@@ -17,9 +18,11 @@ const [
   { default: Hospital },
   { default: User },
   { default: Subscription },
+  { default: RevokedToken },
   { signToken },
   {
     createSession,
+    listAvailableDoctors,
     listSessions,
     getSession,
     updateSession,
@@ -42,11 +45,14 @@ const [
   import("../models/Hospital.model.js"),
   import("../models/User.model.js"),
   import("../models/Subscription.model.js"),
+  import("../models/RevokedToken.model.js"),
   import("../utils/jwt.js"),
   import("../services/session.service.js"),
   import("../app.js"),
   import("../validators/session.validator.js"),
 ]);
+
+installTokenRevocationStore(RevokedToken);
 
 const queryResult = (value) => ({
   select() { return this; },
@@ -72,23 +78,74 @@ const makeEmployee = (role = "admin", hospitalId = new mongoose.Types.ObjectId()
   hospitalId,
 });
 
+test("available doctor listing is active, tenant-scoped, and limited to assignment roles", async (t) => {
+  const hospitalId = new mongoose.Types.ObjectId();
+  const doctor = { ...makeEmployee("doctor", hospitalId), name: "Active Doctor" };
+  let capturedFilter;
+  let capturedProjection;
+  let capturedSort;
+  let queryCount = 0;
+
+  stub(t, Employee, "find", (filter) => {
+    queryCount += 1;
+    capturedFilter = filter;
+    return {
+      select(projection) {
+        capturedProjection = projection;
+        return this;
+      },
+      sort(sort) {
+        capturedSort = sort;
+        return Promise.resolve([doctor]);
+      },
+    };
+  });
+
+  for (const role of ["admin", "supervisor", "receptionist"]) {
+    const employee = makeEmployee(role, hospitalId);
+    assert.deepEqual(await listAvailableDoctors(employee), [doctor]);
+  }
+  assert.deepEqual(capturedFilter, {
+    hospitalId,
+    role: "doctor",
+    isActive: true,
+  });
+  assert.equal(capturedProjection, "_id name");
+  assert.deepEqual(capturedSort, { name: 1 });
+  assert.equal(queryCount, 3);
+
+  await assert.rejects(
+    listAvailableDoctors(makeEmployee("doctor", hospitalId)),
+    { statusCode: 403 }
+  );
+  assert.equal(queryCount, 3);
+});
+
 test("session creation trusts Employee tenant context and validates related records", async (t) => {
   const employee = makeEmployee();
   const patientId = new mongoose.Types.ObjectId();
+  const unassignedPatientId = new mongoose.Types.ObjectId();
   const doctorId = new mongoose.Types.ObjectId();
   const patient = { _id: patientId, hospitalId: employee.hospitalId };
+  const unassignedPatient = { _id: unassignedPatientId, hospitalId: employee.hospitalId };
   const doctor = { _id: doctorId, hospitalId: employee.hospitalId, role: "doctor" };
   let savedSession;
 
   stub(t, Patient, "findOne", (filter) => {
     assert.equal(String(filter.hospitalId), employee.hospitalId.toString());
-    return queryResult(String(filter._id) === patientId.toString() ? patient : null);
+    const patients = [patient, unassignedPatient];
+    return queryResult(patients.find((item) => String(filter._id) === item._id.toString()) || null);
   });
   stub(t, Employee, "findOne", (filter) => {
     assert.equal(String(filter.hospitalId), employee.hospitalId.toString());
     assert.equal(filter.role, "doctor");
     assert.equal(filter.isActive, true);
     return queryResult(String(filter._id) === doctorId.toString() ? doctor : null);
+  });
+  stub(t, Session, "exists", async (filter) => {
+    assert.equal(String(filter.hospitalId), employee.hospitalId.toString());
+    assert.equal(String(filter.doctorId), doctorId.toString());
+    return String(filter.patientId) === patientId.toString();
   });
   stub(t, Session.prototype, "save", async function () {
     savedSession = this;
@@ -125,6 +182,27 @@ test("session creation trusts Employee tenant context and validates related reco
   assert.equal(String(selfAssignedSession.doctorId), doctorId.toString());
   assert.equal(selfAssignedSession.medicalNotes, "Initial clinical note");
 
+  await assert.rejects(createSession(doctorEmployee, {
+    patientId: unassignedPatientId,
+    doctorId,
+  }), {
+    statusCode: 403,
+    message: "Doctors may only access patients assigned to them",
+  });
+  await assert.rejects(createSession(doctorEmployee, {
+    patientId: new mongoose.Types.ObjectId(),
+    doctorId,
+  }), {
+    statusCode: 403,
+    message: "Doctors may only access patients assigned to them",
+  });
+  await assert.rejects(createSession(doctorEmployee, {
+    patientId,
+  }), {
+    statusCode: 403,
+    message: "Doctors may only assign sessions to themselves",
+  });
+
   await assert.rejects(createSession(employee, { patientId: new mongoose.Types.ObjectId() }), {
     statusCode: 404,
     message: "Patient not found",
@@ -157,6 +235,7 @@ test("session lists and updates remain tenant-scoped and reject protected direct
   let listProjection;
   let detailProjection;
   let updatedValues;
+  const unassignedPatientId = new mongoose.Types.ObjectId();
 
   stub(t, Session, "find", (filter) => {
     listFilter = filter;
@@ -181,6 +260,17 @@ test("session lists and updates remain tenant-scoped and reject protected direct
         return Promise.resolve(assignedSession).then(resolve, reject);
       },
     };
+  });
+  stub(t, Patient, "findOne", (filter) => queryResult(
+    [unassignedPatientId, assignedSession.patientId]
+      .some((patientId) => String(filter._id) === patientId.toString())
+      ? { _id: filter._id, hospitalId: employee.hospitalId }
+      : null
+  ));
+  stub(t, Session, "exists", async (filter) => {
+    assert.equal(String(filter.hospitalId), employee.hospitalId.toString());
+    assert.equal(String(filter.doctorId), employee._id.toString());
+    return String(filter.patientId) === assignedSession.patientId.toString();
   });
   stub(t, Session, "findOneAndUpdate", async (filter, update) => {
     updateCalls += 1;
@@ -230,6 +320,20 @@ test("session lists and updates remain tenant-scoped and reject protected direct
   }
   assert.equal(updateCalls, 0);
 
+  await assert.rejects(updateSession(assignedSession._id, employee, {
+    patientId: unassignedPatientId,
+  }), {
+    statusCode: 403,
+    message: "Doctors may only access patients assigned to them",
+  });
+  await assert.rejects(updateSession(assignedSession._id, employee, {
+    patientId: new mongoose.Types.ObjectId(),
+  }), {
+    statusCode: 403,
+    message: "Doctors may only access patients assigned to them",
+  });
+  assert.equal(updateCalls, 0);
+
   const updated = await updateSession(assignedSession._id, employee, {
     notes: "updated note",
   });
@@ -237,6 +341,13 @@ test("session lists and updates remain tenant-scoped and reject protected direct
   assert.equal(String(updateFilter.hospitalId), employee.hospitalId.toString());
   assert.equal(String(updateFilter.doctorId), employee._id.toString());
   assert.deepEqual(updatedValues, { notes: "updated note" });
+
+  const assignedPatientUpdate = await updateSession(assignedSession._id, employee, {
+    patientId: assignedSession.patientId,
+  });
+  assert.equal(assignedPatientUpdate.patientId, assignedSession.patientId);
+  assert.equal(updateCalls, 2);
+  assert.deepEqual(updatedValues, { patientId: assignedSession.patientId });
 });
 
 test("doctor update and cancellation writes remain authorized after concurrent reassignment", async (t) => {
@@ -545,6 +656,12 @@ test("session review and lifecycle operations enforce role and state transitions
 test("session routes enforce employee authentication and omit medical notes for receptionists", async (t) => {
   const receptionist = makeEmployee("receptionist");
   const administrator = makeEmployee("admin", receptionist.hospitalId);
+  const activeDoctor = {
+    ...makeEmployee("doctor", receptionist.hospitalId),
+    name: "Active Doctor",
+    email: "doctor@example.test",
+    phone: "555-0101",
+  };
   const inactiveEmployee = {
     ...makeEmployee("doctor", receptionist.hospitalId),
     isActive: false,
@@ -596,6 +713,7 @@ test("session routes enforce employee authentication and omit medical notes for 
   const employees = new Map([
     [receptionist._id.toString(), receptionist],
     [administrator._id.toString(), administrator],
+    [activeDoctor._id.toString(), activeDoctor],
     [inactiveEmployee._id.toString(), inactiveEmployee],
     [unapprovedEmployee._id.toString(), unapprovedEmployee],
   ]);
@@ -604,8 +722,30 @@ test("session routes enforce employee authentication and omit medical notes for 
     [platformAdmin._id.toString(), platformAdmin],
   ]);
   let capturedSessionFilter;
+  let capturedDoctorFilter;
+  let capturedDoctorProjection;
+  let capturedDoctorSort;
 
   stub(t, Employee, "findById", (id) => queryResult(employees.get(String(id)) || null));
+  stub(t, Employee, "find", (filter) => {
+    capturedDoctorFilter = filter;
+    return {
+      select(projection) {
+        capturedDoctorProjection = projection;
+        return this;
+      },
+      sort(sort) {
+        capturedDoctorSort = sort;
+        return Promise.resolve([{
+          _id: activeDoctor._id,
+          name: activeDoctor.name,
+          email: activeDoctor.email,
+          phone: activeDoctor.phone,
+          isActive: activeDoctor.isActive,
+        }]);
+      },
+    };
+  });
   stub(t, Hospital, "findOne", async (filter) => {
     if (filter.status !== "approved") return null;
     if (filter._id && String(filter._id) === receptionist.hospitalId.toString()) {
@@ -690,6 +830,24 @@ test("session routes enforce employee authentication and omit medical notes for 
   assert.equal((await get("/", tokenFor(unapprovedEmployee))).status, 401);
 
   const receptionistToken = tokenFor(receptionist);
+  const doctorListResponse = await get("/doctors", receptionistToken);
+  assert.equal(doctorListResponse.status, 200);
+  const doctorListBody = await doctorListResponse.json();
+  assert.deepEqual(doctorListBody.data.doctors, [{
+    _id: activeDoctor._id.toString(),
+    name: activeDoctor.name,
+  }]);
+  assert.deepEqual(capturedDoctorFilter, {
+    hospitalId: receptionist.hospitalId,
+    role: "doctor",
+    isActive: true,
+  });
+  assert.equal(capturedDoctorProjection, "_id name");
+  assert.deepEqual(capturedDoctorSort, { name: 1 });
+  assert.equal(
+    (await get("/doctors", tokenFor(activeDoctor))).status,
+    403
+  );
   const detailsResponse = await get(`/${session._id}`, receptionistToken);
   assert.equal(detailsResponse.status, 200);
   const details = await detailsResponse.json();
