@@ -3,6 +3,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+DEV_SEED_CREDENTIALS.local.md
 
 logs/
 *.log

@@ -62,7 +62,21 @@ base URL is `http://localhost:3000/api`.
 | `npm run dev` | Run `index.js` using nodemon. |
 | `npm test` | Run the Node.js test runner over `tests/*.test.js`. |
 | `npm start` | Start the production server with `node index.js`. |
+| `npm run seed` | Idempotently seed development dashboard data; refuses non-local MongoDB targets and non-development environments. |
 | `npm run check:syntax` | Run `node --check app.js`. This checks the entry point, not every JavaScript file. |
+
+Run the seed command from `Hospelyra-Backend` after configuring its local
+`.env`. The script never clears collections. It uses development-only accounts
+and data; their credentials are recorded in the ignored
+`DEV_SEED_CREDENTIALS.local.md` file. Do not copy that file into public
+documentation or production deployments. Pending and rejected hospital
+applications remain unable to log in unless approved through the existing
+workflow.
+
+The seed data includes supported hospital, employee, patient, session, plan,
+and subscription records. Documents are stored through private Cloudinary
+references and are not represented by a standalone database collection, so
+the seeder does not create document records or fake upload references.
 
 ## 3. Environment variables
 

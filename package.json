@@ -1,0 +1,12 @@
+{
+  "name": "hospelyra-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "concurrently --kill-others --names backend,main-website,admin-dashboard,hospital-dashboard --prefix-colors blue,green,yellow,magenta \"cross-env PORT=5000 npm run dev --prefix Hospelyra-Backend -- --exitcrash\" \"npm run dev --prefix Hospelyra-Frontend/main-website\" \"npm run dev --prefix Hospelyra-Frontend/admin-dashboard\" \"npm run dev --prefix Hospelyra-Frontend/hospital/hospital-dashboard\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "cross-env": "^7.0.3"
+  }
+}

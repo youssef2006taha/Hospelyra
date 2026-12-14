@@ -12,61 +12,107 @@
   --heading-font: "Alexandria", sans-serif;
   --text-font: "Alexandria", sans-serif;
 
-  /* Light theme */
-  --primary: #7448df;
-  --primary-hover: #6034c9;
-  --primary-active: #6034c9;
-  --primary-light: #eee8ff;
-  --primary-inverse: #ffffff;
+  /* Primary */
+  --primary: #167C78;
+  --primary-hover: #126864;
+  --primary-active: #0F5754;
+  --primary-light: #DDF3EF;
+  --primary-inverse: #FFFFFF;
 
-  --bg-main: #ffffff;
-  --bg-secondary: #faf9ff;
-  --bg-surface: #ffffff;
-  --bg-layout: #f5f2ff;
+  /* Backgrounds */
+  --bg-main: #F7FAFA;
+  --bg-secondary: #EDF5F4;
+  --bg-surface: #FFFFFF;
+  --bg-layout: #F0F6F5;
+  --bg-navbar: #FFFFFF;
+  --bg-sidebar: #F7FAFA;
+  --bg-card: #FFFFFF;
+  --bg-hover: #EAF4F2;
+  --bg-active: #DDF3EF;
 
-  --text-main: #1d1633;
-  --text-muted: #6f6682;
-  --text-light: #a49bb8;
-  --text-inverse: #ffffff;
+  /* Borders */
+  --border: #DFE8E7;
 
-  --bg-ball-1: #6d28d9;
-  --bg-ball-2: #be185d;
-  --bg-ball-3: #0284c7;
+  /* Text */
+  --text-main: #202D32;
+  --text-primary: #202D32;
+  --text-muted: #64747A;
+  --text-secondary: #485B60;
+  --text-light: #94A5A8;
+  --text-inverse: #FFFFFF;
 
-  --ball-1: #d8b4fe;
-  --ball-2: #f472b6;
-  --ball-3: #7dd3fc;
+  /* Status Colors */
+  --warning: #C18A36;
+  --success: #287A56;
+  --danger: #C45151;
+
+  /* Shadows */
+  --shadow-primary: rgba(22, 124, 120, 0.12);
+
+  /* Decorative Balls */
+  --bg-ball-1: #167C78;
+  --bg-ball-2: #55BDB2;
+  --bg-ball-3: #A7DCD5;
+
+  --ball-1: #55BDB2;
+  --ball-2: #A7DCD5;
+  --ball-3: #DDF3EF;
 }
+
+/** Dark Theme **/
 
 .dark {
-  /* Dark theme */
-  --primary: #a98ff5;
-  --primary-hover: #bba6fa;
-  --primary-active: #9374ed;
-  --primary-light: #30205c;
-  --primary-inverse: #171124;
+  /* Primary */
+  --primary: #55BDB2;
+  --primary-hover: #70CDC2;
+  --primary-active: #3DA99F;
+  --primary-light: #263F40;
+  --primary-inverse: #151F22;
 
-  --bg-main: #171124;
-  --bg-secondary: #211a32;
-  --bg-surface: #241c38;
-  --bg-layout: #100c1b;
+  /* Backgrounds */
+  --bg-main: #151F22;
+  --bg-secondary: #1B292C;
+  --bg-surface: #202D30;
+  --bg-layout: #111A1D;
+  --bg-navbar: #1C292C;
+  --bg-sidebar: #182528;
+  --bg-card: #202D30;
+  --bg-hover: #293A3D;
+  --bg-active: #304649;
 
-  --text-main: #f8f5ff;
-  --text-muted: #cfc5e2;
-  --text-light: #9d91b3;
-  --text-inverse: #171124;
+  /* Borders */
+  --border: #344447;
 
-  --bg-ball-1: #a855f7;
-  --bg-ball-2: #ec4899;
-  --bg-ball-3: #06b6d4;
+  /* Text */
+  --text-main: #F0F6F5;
+  --text-primary: #F0F6F5;
+  --text-muted: #A7B8B7;
+  --text-secondary: #C4D2D0;
+  --text-light: #819694;
+  --text-inverse: #151F22;
 
-  --ball-1: #c084fc;
-  --ball-2: #f472b6;
-  --ball-3: #38bdf8;
+  /* Status Colors */
+  --warning: #E5B45B;
+  --success: #65B98B;
+  --danger: #E47B7B;
+
+  /* Shadows */
+  --shadow-primary: rgba(0, 0, 0, 0.30);
+
+  /* Decorative Balls */
+  --bg-ball-1: #55BDB2;
+  --bg-ball-2: #32968E;
+  --bg-ball-3: #263F40;
+
+  --ball-1: #70CDC2;
+  --ball-2: #3DA99F;
+  --ball-3: #287A78;
 }
 
+/** Tailwind Theme **/
+
 @theme {
-  /* Main */
+  /* Primary */
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-active: var(--primary-active);
@@ -78,12 +124,27 @@
   --color-bg-secondary: var(--bg-secondary);
   --color-bg-surface: var(--bg-surface);
   --color-bg-layout: var(--bg-layout);
+  --color-bg-navbar: var(--bg-navbar);
+  --color-bg-sidebar: var(--bg-sidebar);
+  --color-bg-card: var(--bg-card);
+  --color-bg-hover: var(--bg-hover);
+  --color-bg-active: var(--bg-active);
+
+  /* Borders */
+  --color-border: var(--border);
 
   /* Text */
   --color-text-main: var(--text-main);
+  --color-text-primary: var(--text-primary);
   --color-text-muted: var(--text-muted);
+  --color-text-secondary: var(--text-secondary);
   --color-text-light: var(--text-light);
   --color-text-inverse: var(--text-inverse);
+
+  /* Status */
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
 
   /* Spacing */
   --spacing-section-padding: var(--section-padding);
@@ -94,7 +155,7 @@
   --font-heading: var(--heading-font);
   --font-text: var(--text-font);
 
-  /* else */
+  /* Decorative Colors */
   --color-ball-1: var(--ball-1);
   --color-ball-2: var(--ball-2);
   --color-ball-3: var(--ball-3);
