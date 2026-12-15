@@ -7,7 +7,7 @@ import AppLayout from './components/layout/AppLayout.jsx';
 import Toast from './components/ui/Toast.jsx';
 import Home from './pages/home/Home.jsx';
 import FAQs from './pages/faqs/FAQs.jsx';
-import Contact from './pages/contact/Contact.jsx';
+// import Contact from './pages/contact/Contact.jsx';
 import Profile from './pages/profile/Profile.jsx';
 import Login from './pages/login/Login.jsx';
 import Register from './pages/register/Register.jsx';
@@ -53,7 +53,7 @@ function App() {
           <Route index element={<Navigate to="/home" replace />} />
           <Route path="home" element={<Home data={data.home} />} />
           <Route path="faqs" element={<FAQs data={data.faqs} />} />
-          <Route path="contact" element={<Contact data={data.contact} />} />
+          {/*<Route path="contact" element={<Contact data={data.contact} />} />*/}
           <Route
             path="profile"
             element={
